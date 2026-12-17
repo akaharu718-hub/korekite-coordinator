@@ -1,7 +1,7 @@
 /**
- * コレキテ無料版 v4
+ * コレキテ無料版 v4.2
  * 外部AI不要
- * 色彩理論・気温・天気・服の特徴に対応
+ * 色彩理論・気分・気温・雨対応
  */
 
 type Item = {
@@ -24,6 +24,19 @@ type Color = {
   l: number;
 };
 
+type Mood =
+  | "おまかせ"
+  | "爽やか"
+  | "落ち着いた"
+  | "個性的"
+  | "シンプル";
+
+type Style =
+  | "バランス"
+  | "モード"
+  | "アクセント"
+  | "グラデーション";
+
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -37,6 +50,7 @@ const palette: Record<string, Color> = {
   黒: { h: 0, s: 0, l: 10 },
   ホワイト: { h: 0, s: 0, l: 95 },
   白: { h: 0, s: 0, l: 95 },
+  チャコール: { h: 0, s: 0, l: 25 },
   グレー: { h: 0, s: 0, l: 50 },
   灰: { h: 0, s: 0, l: 50 },
   ベージュ: { h: 40, s: 20, l: 80 },
@@ -99,70 +113,6 @@ function hueDistance(a: Color, b: Color): number {
   return Math.min(diff, 360 - diff);
 }
 
-function colorScore(
-  a: Item,
-  b: Item,
-  mood: string
-): number {
-  const x = getColor(a.color);
-  const y = getColor(b.color);
-
-  if (!x || !y) return 8;
-
-  const neutral = x.s < 12 || y.s < 12;
-  const distance = hueDistance(x, y);
-
-  const lightDiff = Math.abs(x.l - y.l);
-  const saturationDiff = Math.abs(x.s - y.s);
-
-  let score = 0;
-
-  // 色相調和
-  if (neutral) {
-    score += 25;
-  } else if (distance < 20) {
-    // 同系色
-    score += 24;
-  } else if (distance < 60) {
-    // 類似色
-    score += 22;
-  } else if (distance >= 150) {
-    // 補色
-    score += 20;
-  } else {
-    score += 12;
-  }
-
-  // 明度のコントラスト
-  if (lightDiff >= 20) {
-    score += 8;
-  }
-
-  // トーンの統一
-  if (saturationDiff < 25) {
-    score += 8;
-  }
-
-  // 気分
-  if (mood === "爽やか") {
-    score += (x.l + y.l) / 15;
-  }
-
-  if (mood === "落ち着いた") {
-    score += (200 - x.s - y.s) / 15;
-  }
-
-  if (mood === "個性的" && !neutral) {
-    score += distance / 10;
-  }
-
-  if (mood === "シンプル" && neutral) {
-    score += 12;
-  }
-
-  return score;
-}
-
 function itemText(item: Item): string {
   return `${item.name} ${item.note}`;
 }
@@ -211,6 +161,10 @@ function isSandal(item: Item): boolean {
   );
 }
 
+function isRainBoot(item: Item): boolean {
+  return /長靴|レインブーツ/.test(itemText(item));
+}
+
 function rainScore(item: Item): number {
   if (
     item.rainProtection === "防水" ||
@@ -218,14 +172,14 @@ function rainScore(item: Item): number {
       itemText(item)
     )
   ) {
-    return 30;
+    return 12;
   }
 
   if (
     item.rainProtection === "撥水" ||
     /撥水/.test(itemText(item))
   ) {
-    return 15;
+    return 7;
   }
 
   return 0;
@@ -255,16 +209,20 @@ function suitable(
     }
   }
 
-  if (item.category === "ボトムス") {
-    if (temp < 13 && isShortBottom(item)) {
-      return false;
-    }
+  if (
+    item.category === "ボトムス" &&
+    temp < 13 &&
+    isShortBottom(item)
+  ) {
+    return false;
   }
 
-  if (item.category === "靴") {
-    if (temp < 13 && isSandal(item)) {
-      return false;
-    }
+  if (
+    item.category === "靴" &&
+    temp < 13 &&
+    isSandal(item)
+  ) {
+    return false;
   }
 
   return true;
@@ -294,51 +252,297 @@ function temperatureScore(
   return score;
 }
 
-function fullOutfitColorScore(
-  selected: Item[],
-  mood: string
+function harmonyScore(
+  a: Item,
+  b: Item
+): number {
+  const x = getColor(a.color);
+  const y = getColor(b.color);
+
+  if (!x || !y) return 5;
+
+  const neutral = x.s < 12 || y.s < 12;
+  const d = hueDistance(x, y);
+
+  const lightDiff = Math.abs(x.l - y.l);
+  const satDiff = Math.abs(x.s - y.s);
+
+  let score = 0;
+
+  if (neutral) {
+    score += 20;
+  } else if (d < 20) {
+    score += 24;
+  } else if (d < 60) {
+    score += 22;
+  } else if (d >= 150) {
+    score += 18;
+  } else {
+    score += 12;
+  }
+
+  if (lightDiff >= 20) score += 8;
+  if (satDiff < 25) score += 8;
+
+  return score;
+}
+
+function basicColorScore(
+  selected: Item[]
 ): number {
   let total = 0;
   let count = 0;
 
   for (let i = 0; i < selected.length; i++) {
     for (let j = i + 1; j < selected.length; j++) {
-      total += colorScore(
+      total += harmonyScore(
         selected[i],
-        selected[j],
-        mood
+        selected[j]
       );
       count++;
     }
   }
 
-  if (!count) return 0;
-
-  return total / count;
+  return count ? total / count : 0;
 }
 
-function totalScore(
+function moodScore(
   selected: Item[],
-  mood: string,
-  temp: number | null,
-  weather: string
+  mood: Mood
 ): number {
-  const raining = /雨|雪/i.test(weather);
+  const colors = selected
+    .map((item) => getColor(item.color))
+    .filter((x): x is Color => x !== null);
 
-  let score = fullOutfitColorScore(
-    selected,
-    mood
+  if (!colors.length) return 0;
+
+  const avgLight =
+    colors.reduce((sum, x) => sum + x.l, 0) /
+    colors.length;
+
+  const avgSat =
+    colors.reduce((sum, x) => sum + x.s, 0) /
+    colors.length;
+
+  const neutralCount = colors.filter(
+    (x) => x.s < 12
+  ).length;
+
+  if (mood === "爽やか") {
+    return avgLight * 0.5 +
+      (100 - Math.abs(avgSat - 40)) * 0.2;
+  }
+
+  if (mood === "落ち着いた") {
+    return (100 - avgSat) * 0.45 +
+      (100 - Math.abs(avgLight - 35)) * 0.2;
+  }
+
+  if (mood === "シンプル") {
+    return neutralCount * 18 +
+      (100 - avgSat) * 0.2;
+  }
+
+  return 10;
+}
+
+function modeScore(selected: Item[]): number {
+  const colors = selected
+    .map((item) => getColor(item.color));
+
+  if (colors.some((x) => x === null)) {
+    return 0;
+  }
+
+  const valid = colors as Color[];
+
+  const darkCount = valid.filter(
+    (x) => x.l <= 35
+  ).length;
+
+  const lowSatCount = valid.filter(
+    (x) => x.s <= 25
+  ).length;
+
+  const ratio =
+    (darkCount + lowSatCount) /
+    (valid.length * 2);
+
+  return ratio * 65;
+}
+
+function accentScore(selected: Item[]): number {
+  const colors = selected
+    .map((item) => getColor(item.color))
+    .filter((x): x is Color => x !== null);
+
+  if (colors.length < 2) return 0;
+
+  let best = 0;
+
+  for (let i = 0; i < colors.length; i++) {
+    for (let j = i + 1; j < colors.length; j++) {
+      const a = colors[i];
+      const b = colors[j];
+
+      if (a.s < 12 || b.s < 12) {
+        continue;
+      }
+
+      const d = hueDistance(a, b);
+
+      if (d >= 145) {
+        best = Math.max(best, 60);
+      } else if (d >= 80) {
+        best = Math.max(best, 40);
+      }
+    }
+  }
+
+  const vividCount = colors.filter(
+    (x) => x.s >= 60
+  ).length;
+
+  return best + Math.min(vividCount, 2) * 5;
+}
+
+function gradientScore(
+  selected: Item[]
+): number {
+  const colors = selected
+    .map((item) => getColor(item.color))
+    .filter((x): x is Color => x !== null);
+
+  const chromatic = colors.filter(
+    (x) => x.s >= 12
   );
 
-  for (const item of selected) {
-    score += temperatureScore(item, temp);
+  if (chromatic.length < 2) return 0;
 
-    if (raining) {
-      score += rainScore(item);
+  let maxDistance = 0;
+  let minLight = 100;
+  let maxLight = 0;
+
+  for (let i = 0; i < chromatic.length; i++) {
+    minLight = Math.min(
+      minLight,
+      chromatic[i].l
+    );
+
+    maxLight = Math.max(
+      maxLight,
+      chromatic[i].l
+    );
+
+    for (let j = i + 1; j < chromatic.length; j++) {
+      maxDistance = Math.max(
+        maxDistance,
+        hueDistance(chromatic[i], chromatic[j])
+      );
+    }
+  }
+
+  if (maxDistance > 45) return 0;
+
+  const lightRange = maxLight - minLight;
+
+  return 35 + Math.min(lightRange, 40) * 0.7;
+}
+
+function individualMoodScore(
+  selected: Item[],
+  mood: Mood
+): number {
+  let score = 0;
+
+  for (const item of selected) {
+    const color = getColor(item.color);
+    if (!color) continue;
+
+    const weight =
+      item.category === "靴" ? 1.2 : 1;
+
+    if (mood === "爽やか") {
+      score += color.l * 0.18 * weight;
+    }
+
+    if (mood === "落ち着いた") {
+      score += (100 - color.s) * 0.18 * weight;
+    }
+
+    if (mood === "シンプル") {
+      score += (color.s < 12 ? 16 : 0) * weight;
     }
   }
 
   return score;
+}
+
+function totalScore(
+  selected: Item[],
+  mood: Mood,
+  temp: number | null,
+  weather: string
+): {
+  score: number;
+  style: Style;
+} {
+  const raining = /雨|雪/i.test(weather);
+
+  let score = basicColorScore(selected);
+  let style: Style = "バランス";
+
+  if (mood === "個性的") {
+    const options: {
+      style: Style;
+      score: number;
+    }[] = [
+      {
+        style: "モード",
+        score: modeScore(selected),
+      },
+      {
+        style: "アクセント",
+        score: accentScore(selected),
+      },
+      {
+        style: "グラデーション",
+        score: gradientScore(selected),
+      },
+    ];
+
+    options.sort((a, b) => b.score - a.score);
+
+    score += options[0].score;
+    style = options[0].style;
+  } else {
+    score += moodScore(selected, mood);
+    score += individualMoodScore(
+      selected,
+      mood
+    );
+  }
+
+  for (const item of selected) {
+    score += temperatureScore(item, temp);
+
+    // 雨への対応は靴を中心に評価
+    if (raining && item.category === "靴") {
+      score += rainScore(item);
+
+      // 長靴を防水性能だけで選ばない
+      if (isRainBoot(item)) {
+        score -= 8;
+      }
+    }
+
+    // アウターは雨への対応を少しだけ評価
+    if (raining && item.category === "アウター") {
+      score += rainScore(item) * 0.2;
+    }
+  }
+
+  return { score, style };
 }
 
 function bestCombination(
@@ -346,10 +550,13 @@ function bestCombination(
   bottoms: Item[],
   outers: Item[],
   shoes: Item[],
-  mood: string,
+  mood: Mood,
   temp: number | null,
   weather: string
-): Item[] {
+): {
+  items: Item[];
+  style: Style;
+} {
   const raining = /雨|雪/i.test(weather);
 
   const needOuter =
@@ -365,6 +572,7 @@ function bestCombination(
     shoes.length ? shoes : [null];
 
   let best: Item[] = [];
+  let bestStyle: Style = "バランス";
   let bestScore = -Infinity;
 
   for (const top of tops) {
@@ -380,23 +588,27 @@ function bestCombination(
             (x): x is Item => x !== null
           );
 
-          const score = totalScore(
+          const result = totalScore(
             selected,
             mood,
             temp,
             weather
           );
 
-          if (score > bestScore) {
-            bestScore = score;
+          if (result.score > bestScore) {
+            bestScore = result.score;
             best = selected;
+            bestStyle = result.style;
           }
         }
       }
     }
   }
 
-  return best;
+  return {
+    items: best,
+    style: bestStyle,
+  };
 }
 
 export default {
@@ -457,9 +669,22 @@ export default {
         body.weather || "不明"
       );
 
-      const mood = String(
+      const rawMood = String(
         body.mood || "おまかせ"
       );
+
+      const allowedMoods: Mood[] = [
+        "おまかせ",
+        "爽やか",
+        "落ち着いた",
+        "個性的",
+        "シンプル",
+      ];
+
+      const mood: Mood =
+        allowedMoods.includes(rawMood as Mood)
+          ? (rawMood as Mood)
+          : "おまかせ";
 
       const tops = items.filter(
         (x) =>
@@ -501,7 +726,7 @@ export default {
         });
       }
 
-      const selected = bestCombination(
+      const result = bestCombination(
         tops,
         bottoms,
         outers,
@@ -510,6 +735,8 @@ export default {
         temp,
         weather
       );
+
+      const selected = result.items;
 
       const ids = selected.map(
         (item) => item.id
@@ -521,26 +748,28 @@ export default {
 
       const raining = /雨|雪/i.test(weather);
 
-      const temperatureReason =
-        temp === null
-          ? "気温情報がないため、"
-          : `気温${temp}℃を考慮し、`;
-
-      const weatherReason = raining
-        ? "雨や雪への対応も評価しました。"
-        : "";
+      const styleReason =
+        mood === "個性的"
+          ? `今回は「${result.style}」を意識した配色です。`
+          : "";
 
       const reason =
-        `${temperatureReason}` +
-        `${mood}の気分に合わせて、` +
-        `色相・明度・彩度の調和を評価し、` +
+        `気分「${mood}」に合わせて、` +
+        `色相・明度・彩度のバランスから` +
         `「${names}」を選びました。` +
-        weatherReason +
+        styleReason +
+        (temp !== null
+          ? `気温${temp}℃も考慮しています。`
+          : "気温情報は取得できていません。") +
+        (raining
+          ? "雨の日なので靴の雨への対応を中心に評価しました。"
+          : "") +
         "登録情報に基づく簡易判定です。";
 
       return json({
         ids,
         reason,
+        style: result.style,
       });
     } catch {
       return json(
