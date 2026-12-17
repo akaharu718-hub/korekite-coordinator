@@ -1,7 +1,7 @@
 /**
- * コレキテ無料版 v4.2
+ * コレキテ無料版 v5
  * 外部AI不要
- * 色彩理論・気分・気温・雨対応
+ * 色彩理論・気分・気温・天気・好み学習
  */
 
 type Item = {
@@ -36,6 +36,13 @@ type Style =
   | "モード"
   | "アクセント"
   | "グラデーション";
+
+type Candidate = {
+  ids: string[];
+  reason: string;
+  style: Style;
+  score: number;
+};
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -171,16 +178,12 @@ function rainScore(item: Item): number {
     /防水|レイン|ゴアテックス/.test(
       itemText(item)
     )
-  ) {
-    return 12;
-  }
+  ) return 12;
 
   if (
     item.rainProtection === "撥水" ||
     /撥水/.test(itemText(item))
-  ) {
-    return 7;
-  }
+  ) return 7;
 
   return 0;
 }
@@ -196,11 +199,7 @@ function suitable(
       return false;
     }
 
-    if (
-      temp < 5 &&
-      isThin(item) &&
-      !isThick(item)
-    ) {
+    if (temp < 5 && isThin(item) && !isThick(item)) {
       return false;
     }
 
@@ -213,17 +212,13 @@ function suitable(
     item.category === "ボトムス" &&
     temp < 13 &&
     isShortBottom(item)
-  ) {
-    return false;
-  }
+  ) return false;
 
   if (
     item.category === "靴" &&
     temp < 13 &&
     isSandal(item)
-  ) {
-    return false;
-  }
+  ) return false;
 
   return true;
 }
@@ -252,10 +247,7 @@ function temperatureScore(
   return score;
 }
 
-function harmonyScore(
-  a: Item,
-  b: Item
-): number {
+function harmonyScore(a: Item, b: Item): number {
   const x = getColor(a.color);
   const y = getColor(b.color);
 
@@ -269,17 +261,11 @@ function harmonyScore(
 
   let score = 0;
 
-  if (neutral) {
-    score += 20;
-  } else if (d < 20) {
-    score += 24;
-  } else if (d < 60) {
-    score += 22;
-  } else if (d >= 150) {
-    score += 18;
-  } else {
-    score += 12;
-  }
+  if (neutral) score += 20;
+  else if (d < 20) score += 24;
+  else if (d < 60) score += 22;
+  else if (d >= 150) score += 18;
+  else score += 12;
 
   if (lightDiff >= 20) score += 8;
   if (satDiff < 25) score += 8;
@@ -287,9 +273,7 @@ function harmonyScore(
   return score;
 }
 
-function basicColorScore(
-  selected: Item[]
-): number {
+function basicColorScore(selected: Item[]): number {
   let total = 0;
   let count = 0;
 
@@ -347,12 +331,11 @@ function moodScore(
 }
 
 function modeScore(selected: Item[]): number {
-  const colors = selected
-    .map((item) => getColor(item.color));
+  const colors = selected.map(
+    (item) => getColor(item.color)
+  );
 
-  if (colors.some((x) => x === null)) {
-    return 0;
-  }
+  if (colors.some((x) => x === null)) return 0;
 
   const valid = colors as Color[];
 
@@ -364,11 +347,10 @@ function modeScore(selected: Item[]): number {
     (x) => x.s <= 25
   ).length;
 
-  const ratio =
+  return (
     (darkCount + lowSatCount) /
-    (valid.length * 2);
-
-  return ratio * 65;
+    (valid.length * 2)
+  ) * 65;
 }
 
 function accentScore(selected: Item[]): number {
@@ -385,9 +367,7 @@ function accentScore(selected: Item[]): number {
       const a = colors[i];
       const b = colors[j];
 
-      if (a.s < 12 || b.s < 12) {
-        continue;
-      }
+      if (a.s < 12 || b.s < 12) continue;
 
       const d = hueDistance(a, b);
 
@@ -406,16 +386,13 @@ function accentScore(selected: Item[]): number {
   return best + Math.min(vividCount, 2) * 5;
 }
 
-function gradientScore(
-  selected: Item[]
-): number {
-  const colors = selected
+function gradientScore(selected: Item[]): number {
+  const chromatic = selected
     .map((item) => getColor(item.color))
-    .filter((x): x is Color => x !== null);
-
-  const chromatic = colors.filter(
-    (x) => x.s >= 12
-  );
+    .filter(
+      (x): x is Color =>
+        x !== null && x.s >= 12
+    );
 
   if (chromatic.length < 2) return 0;
 
@@ -424,15 +401,8 @@ function gradientScore(
   let maxLight = 0;
 
   for (let i = 0; i < chromatic.length; i++) {
-    minLight = Math.min(
-      minLight,
-      chromatic[i].l
-    );
-
-    maxLight = Math.max(
-      maxLight,
-      chromatic[i].l
-    );
+    minLight = Math.min(minLight, chromatic[i].l);
+    maxLight = Math.max(maxLight, chromatic[i].l);
 
     for (let j = i + 1; j < chromatic.length; j++) {
       maxDistance = Math.max(
@@ -444,9 +414,10 @@ function gradientScore(
 
   if (maxDistance > 45) return 0;
 
-  const lightRange = maxLight - minLight;
-
-  return 35 + Math.min(lightRange, 40) * 0.7;
+  return 35 + Math.min(
+    maxLight - minLight,
+    40
+  ) * 0.7;
 }
 
 function individualMoodScore(
@@ -478,105 +449,150 @@ function individualMoodScore(
   return score;
 }
 
-function totalScore(
+function outfitKey(ids: string[]): string {
+  return [...ids].sort().join("|");
+}
+
+function preferenceScore(
+  selected: Item[],
+  ratings: Record<string, number>
+): number {
+  const ids = selected.map((item) => item.id);
+  const exact = ratings[outfitKey(ids)] || 0;
+
+  // 完全一致したコーデを優先しすぎないよう制限
+  let score = exact * 8;
+
+  for (const [key, rating] of Object.entries(ratings)) {
+    if (!rating || key === outfitKey(ids)) continue;
+
+    const previousIds = key.split("|");
+    const overlap = ids.filter(
+      (id) => previousIds.includes(id)
+    ).length;
+
+    // 過去に好きだった服の組み合わせを少し優先
+    if (overlap >= 2) {
+      score += rating * (overlap - 1) * 2;
+    }
+  }
+
+  return Math.max(-25, Math.min(25, score));
+}
+
+function evaluate(
   selected: Item[],
   mood: Mood,
   temp: number | null,
-  weather: string
-): {
-  score: number;
-  style: Style;
-} {
+  weather: string,
+  ratings: Record<string, number>
+): { score: number; style: Style } {
   const raining = /雨|雪/i.test(weather);
 
   let score = basicColorScore(selected);
   let style: Style = "バランス";
 
   if (mood === "個性的") {
-    const options: {
+    const styles: {
       style: Style;
       score: number;
     }[] = [
-      {
-        style: "モード",
-        score: modeScore(selected),
-      },
-      {
-        style: "アクセント",
-        score: accentScore(selected),
-      },
-      {
-        style: "グラデーション",
-        score: gradientScore(selected),
-      },
+      { style: "モード", score: modeScore(selected) },
+      { style: "アクセント", score: accentScore(selected) },
+      { style: "グラデーション", score: gradientScore(selected) },
     ];
 
-    options.sort((a, b) => b.score - a.score);
+    styles.sort((a, b) => b.score - a.score);
 
-    score += options[0].score;
-    style = options[0].style;
+    score += styles[0].score;
+    style = styles[0].style;
   } else {
     score += moodScore(selected, mood);
-    score += individualMoodScore(
-      selected,
-      mood
-    );
+    score += individualMoodScore(selected, mood);
   }
 
   for (const item of selected) {
     score += temperatureScore(item, temp);
 
-    // 雨への対応は靴を中心に評価
     if (raining && item.category === "靴") {
       score += rainScore(item);
 
-      // 長靴を防水性能だけで選ばない
-      if (isRainBoot(item)) {
-        score -= 8;
-      }
+      if (isRainBoot(item)) score -= 8;
     }
 
-    // アウターは雨への対応を少しだけ評価
     if (raining && item.category === "アウター") {
       score += rainScore(item) * 0.2;
     }
   }
 
+  score += preferenceScore(selected, ratings);
+
   return { score, style };
 }
 
-function bestCombination(
+function makeReason(
+  selected: Item[],
+  mood: Mood,
+  style: Style,
+  temp: number | null,
+  weather: string
+): string {
+  const names = selected
+    .map((item) => item.name)
+    .join("・");
+
+  return (
+    `気分「${mood}」に合わせて、` +
+    `色相・明度・彩度を評価し、` +
+    `「${names}」を選びました。` +
+    (mood === "個性的"
+      ? `今回は「${style}」を意識した配色です。`
+      : "") +
+    (temp !== null
+      ? `気温${temp}℃も考慮しています。`
+      : "気温情報は取得できていません。") +
+    (/雨|雪/i.test(weather)
+      ? "雨の日は靴の雨への対応を中心に評価しました。"
+      : "") +
+    "過去の評価も参考にしています。"
+  );
+}
+
+function rankCombinations(
   tops: Item[],
   bottoms: Item[],
   outers: Item[],
   shoes: Item[],
   mood: Mood,
   temp: number | null,
-  weather: string
-): {
-  items: Item[];
-  style: Style;
-} {
+  weather: string,
+  ratings: Record<string, number>
+): Candidate[] {
   const raining = /雨|雪/i.test(weather);
 
   const needOuter =
     (temp !== null && temp < 16) ||
     raining;
 
+  // 登録数が増えても処理が重くなりすぎないよう制限
+  const topOptions = tops.slice(0, 12);
+  const bottomOptions = bottoms.slice(0, 12);
+
   const outerOptions: (Item | null)[] =
     needOuter && outers.length
-      ? outers
+      ? outers.slice(0, 12)
       : [null];
 
   const shoeOptions: (Item | null)[] =
-    shoes.length ? shoes : [null];
+    shoes.length
+      ? shoes.slice(0, 12)
+      : [null];
 
-  let best: Item[] = [];
-  let bestStyle: Style = "バランス";
-  let bestScore = -Infinity;
+  const candidates: Candidate[] = [];
+  const seen = new Set<string>();
 
-  for (const top of tops) {
-    for (const bottom of bottoms) {
+  for (const top of topOptions) {
+    for (const bottom of bottomOptions) {
       for (const outer of outerOptions) {
         for (const shoe of shoeOptions) {
           const selected = [
@@ -588,27 +604,40 @@ function bestCombination(
             (x): x is Item => x !== null
           );
 
-          const result = totalScore(
+          const ids = selected.map((x) => x.id);
+          const key = outfitKey(ids);
+
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const result = evaluate(
             selected,
             mood,
             temp,
-            weather
+            weather,
+            ratings
           );
 
-          if (result.score > bestScore) {
-            bestScore = result.score;
-            best = selected;
-            bestStyle = result.style;
-          }
+          candidates.push({
+            ids,
+            score: result.score,
+            style: result.style,
+            reason: makeReason(
+              selected,
+              mood,
+              result.style,
+              temp,
+              weather
+            ),
+          });
         }
       }
     }
   }
 
-  return {
-    items: best,
-    style: bestStyle,
-  };
+  candidates.sort((a, b) => b.score - a.score);
+
+  return candidates.slice(0, 20);
 }
 
 export default {
@@ -665,13 +694,7 @@ export default {
           ? body.temperature
           : null;
 
-      const weather = String(
-        body.weather || "不明"
-      );
-
-      const rawMood = String(
-        body.mood || "おまかせ"
-      );
+      const weather = String(body.weather || "不明");
 
       const allowedMoods: Mood[] = [
         "おまかせ",
@@ -681,10 +704,33 @@ export default {
         "シンプル",
       ];
 
+      const rawMood = String(body.mood || "おまかせ");
+
       const mood: Mood =
         allowedMoods.includes(rawMood as Mood)
           ? (rawMood as Mood)
           : "おまかせ";
+
+      const ratings: Record<string, number> = {};
+
+      if (
+        body.ratings &&
+        typeof body.ratings === "object" &&
+        !Array.isArray(body.ratings)
+      ) {
+        for (const [key, value] of Object.entries(body.ratings)) {
+          if (
+            key.length <= 500 &&
+            typeof value === "number" &&
+            Number.isFinite(value)
+          ) {
+            ratings[key] = Math.max(
+              -1,
+              Math.min(1, value)
+            );
+          }
+        }
+      }
 
       const tops = items.filter(
         (x) =>
@@ -712,71 +758,39 @@ export default {
 
       if (!tops.length) {
         return json({
-          ids: [],
-          reason:
-            "気温に適したトップスがありません。長袖などを登録・編集してください。",
-        });
+          candidates: [],
+          error:
+            "気温に適したトップスがありません。服の情報を確認してください。",
+        }, 400);
       }
 
       if (!bottoms.length) {
         return json({
-          ids: [],
-          reason:
-            "気温に適したボトムスがありません。長ズボンなどを登録・編集してください。",
-        });
+          candidates: [],
+          error:
+            "気温に適したボトムスがありません。服の情報を確認してください。",
+        }, 400);
       }
 
-      const result = bestCombination(
+      const candidates = rankCombinations(
         tops,
         bottoms,
         outers,
         shoes,
         mood,
         temp,
-        weather
+        weather,
+        ratings
       );
-
-      const selected = result.items;
-
-      const ids = selected.map(
-        (item) => item.id
-      );
-
-      const names = selected
-        .map((item) => item.name)
-        .join("・");
-
-      const raining = /雨|雪/i.test(weather);
-
-      const styleReason =
-        mood === "個性的"
-          ? `今回は「${result.style}」を意識した配色です。`
-          : "";
-
-      const reason =
-        `気分「${mood}」に合わせて、` +
-        `色相・明度・彩度のバランスから` +
-        `「${names}」を選びました。` +
-        styleReason +
-        (temp !== null
-          ? `気温${temp}℃も考慮しています。`
-          : "気温情報は取得できていません。") +
-        (raining
-          ? "雨の日なので靴の雨への対応を中心に評価しました。"
-          : "") +
-        "登録情報に基づく簡易判定です。";
 
       return json({
-        ids,
-        reason,
-        style: result.style,
+        candidates,
+        ids: candidates[0]?.ids || [],
+        reason: candidates[0]?.reason || "",
       });
     } catch {
       return json(
-        {
-          error:
-            "登録情報を読み取れませんでした",
-        },
+        { error: "登録情報を読み取れませんでした" },
         400
       );
     }
