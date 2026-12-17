@@ -368,7 +368,7 @@ export default function App() {
       }}
     >
       <header style={{ textAlign: "center" }}>
-        <h1>👕 コレ着て！</h1>
+        <h1>👕 コレ着て！コーディネーター</h1>
         <p>
           色彩理論で考える
           あなたのコーディネーター
